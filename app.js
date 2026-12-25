@@ -1,0 +1,588 @@
+import {
+  initializeApp,
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  getDatabase,
+  ref,
+  onValue,
+  runTransaction,
+  browserSessionPersistence,
+  setPersistence,
+} from "./firebase.js";
+const app = initializeApp({
+  apiKey: "AIzaSyAOMP-emSNwjoLKKv0etMwkKzeHBRixdM4",
+  authDomain: "arquiver-979b2.firebaseapp.com",
+  projectId: "arquiver-979b2",
+  appId: "1:409190420412:web:8742239b54f11edb4165b9",
+  databaseURL: "https://arquiver-979b2-default-rtdb.firebaseio.com",
+});
+const auth = getAuth(app),
+  db = getDatabase(app),
+  $ = (s) => document.querySelector(s),
+  main = $("main"),
+  modal = $("dialog"),
+  out = $("output");
+const paths = {
+  home: "M3 10 12 3l9 7v10H15v-6H9v6H3Z",
+  folder:
+    "M2 6Q2 4 4 4H9L12 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z M3 10H21",
+  plus: "M5 12H19M12 5V19",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  settings:
+    "M3 7H8M14 7H21M3 17H12M18 17H21M14 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+  copy: "M9 9H20V21H9Z M15 5V3H4V15H5",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15L21 21",
+  lock: "M5 10H19V21H5Z M8 10V7a4 4 0 0 1 8 0V10M12 15V16",
+  check: "M4 12L10 18L20 6",
+  x: "M6 6L18 18M6 18L18 6",
+  mail: "M2 5H22V19H2ZM3 6L12 13L21 6",
+  edit: "M4 16L17 3L21 7L8 20L3 21Z",
+  eye: "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+};
+const icon = (k) =>
+    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
+    paths[k] +
+    '"/></svg>',
+  esc = (s) =>
+    String(s ?? "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;");
+const btn = (act, label, ico = "", cls = "") =>
+  `<button type="button" data-do="${act}" class="${cls}" aria-label="${esc(label)}">${ico ? icon(ico) : ""}${cls === "round" ? "" : esc(label)}</button>`;
+let timer,
+  user,
+  remote,
+  key,
+  vault,
+  wire,
+  rev = 0,
+  unsub,
+  online = false,
+  view = "home",
+  filter = "",
+  query = "",
+  folder = "",
+  busy = false,
+  install,
+  session = 0,
+  last = Date.now(),
+  editing;
+function toast(s) {
+  (modal.open ? modal : document.body).append(out);
+  clearTimeout(timer);
+  out.hidden = false;
+  out.textContent = s;
+  timer = setTimeout(() => (out.hidden = true), 3400);
+}
+function close() {
+  out.hidden = true;
+  document.body.append(out);
+  modal.close();
+  modal.innerHTML = "";
+  editing = null;
+}
+modal.oncancel = (e) => {
+  e.preventDefault();
+  if (!busy) close();
+};
+function form(title, html, action, submit = "Salvar") {
+  document.body.append(out);
+  editing = rev;
+  modal.innerHTML = `<div class="row"><h2>${title}</h2>${btn("close", "Fechar", "x", "round")}</div><form>${html}<button class="primary">${submit}</button><small role="alert"></small></form>`;
+  modal.showModal();
+  $("dialog form").onsubmit = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const f = e.target,
+      b = f.querySelector(".primary");
+    b.disabled = true;
+    try {
+      await action(Object.fromEntries(new FormData(f)));
+    } catch (err) {
+      f.querySelector("small").textContent = err.message;
+    } finally {
+      b.disabled = false;
+    }
+  };
+}
+const enc = new TextEncoder(),
+  bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)),
+  random = (n) => crypto.getRandomValues(new Uint8Array(n));
+function b64(buf) {
+  let a = new Uint8Array(buf),
+    s = "";
+  for (let i = 0; i < a.length; i += 8192)
+    s += String.fromCharCode(...a.subarray(i, i + 8192));
+  return btoa(s);
+}
+async function derive(pass, salt) {
+  const k = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(pass),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: bytes(salt), iterations: 600000, hash: "SHA-256" },
+    k,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+const params = (w) => ({
+  name: "AES-GCM",
+  iv: bytes(w.iv),
+  additionalData: enc.encode(user.uid + ":" + w.rev),
+});
+async function decrypt(w, k) {
+  return JSON.parse(
+    new TextDecoder().decode(
+      await crypto.subtle.decrypt(params(w), k, bytes(w.box)),
+    ),
+  );
+}
+async function commit(data, k = key, salt = wire?.salt, base = editing ?? rev) {
+  if (!online) throw Error("Sem conexão. Tente de novo ao conectar.");
+  if (base !== rev || base !== (wire?.rev ?? 0))
+    throw Error("Houve outra edição. Feche e abra novamente.");
+  const token = session,
+    w = { rev: base + 1, salt, iv: b64(random(12)) };
+  busy = true;
+  try {
+    w.box = b64(
+      await crypto.subtle.encrypt(
+        params(w),
+        k,
+        enc.encode(JSON.stringify(data)),
+      ),
+    );
+    if (token !== session) return;
+    if (w.box.length > 2000000)
+      throw Error("O cofre atingiu o limite de tamanho.");
+    const result = await runTransaction(
+      remote,
+      (old) => ((old?.rev ?? 0) === base ? w : undefined),
+      { applyLocally: false },
+    ).catch(() => {
+      throw Error("Falha ao salvar. Verifique a conexão.");
+    });
+    if (token !== session) return;
+    if (!result.committed)
+      throw Error("Houve outra edição. Feche e abra novamente.");
+    key = k;
+    last = Date.now();
+    close();
+    if (!wire || wire.rev <= w.rev) {
+      wire = w;
+      vault = data;
+      rev = w.rev;
+      render();
+    } else await receive(wire);
+  } finally {
+    busy = false;
+  }
+}
+async function receive(w) {
+  if (wire && (!w || w.rev < wire.rev)) return;
+  wire = w;
+  if (!key) {
+    gate();
+    return;
+  }
+  if (!w || w.rev <= rev) return;
+  const current = key;
+  try {
+    const d = await decrypt(w, current);
+    if (current === key && wire === w && rev < w.rev) {
+      vault = d;
+      rev = w.rev;
+      render();
+    }
+  } catch {
+    if (key === current) lock();
+  }
+}
+function lock() {
+  session++;
+  key = vault = null;
+  rev = 0;
+  query = filter = folder = "";
+  view = "home";
+  close();
+  gate();
+}
+function gate() {
+  const fresh = wire === null;
+  main.innerHTML = `<section class="gate"><img src="icon.svg" width="95" alt=""><h1>Arquiver</h1>${!user ? `<button class="google" data-do="google"><strong>G</strong> Entrar com Google</button>` : `<p>${esc(user.email)}</p>${wire === undefined ? "<p>Conectando…</p>" : `<form><label>Senha mestra<input type="password" autocomplete="${fresh ? "new" : "current"}-password" minlength="12" required placeholder="${fresh ? "Mínimo de 12 caracteres" : "Senha do cofre"}"></label>${fresh ? '<label>Confirmar senha<input type="password" autocomplete="new-password" required></label><p>Guarde essa senha. Sem ela, não há como recuperar o cofre.</p>' : ""}<button class="primary">${fresh ? "Criar cofre" : "Desbloquear"}</button><small role="alert"></small></form>`}${btn("exit", "Trocar de conta")}`}</section>`;
+  const f = $("main form");
+  if (!f) return;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const pass = f[0].value,
+      token = session,
+      w = wire;
+    const fail = (s) => {
+      f.querySelector("small").textContent = s;
+      f.querySelector("button").disabled = false;
+    };
+    if (fresh && (pass !== f[1].value || pass.trim().length < 12))
+      return fail("Confira as duas senhas e o tamanho mínimo.");
+    f.querySelector("button").disabled = true;
+    try {
+      const salt = w?.salt || b64(random(16)),
+        k = await derive(pass, salt);
+      if (token !== session || w !== wire) return;
+      if (fresh) return await commit({ items: [], folders: [] }, k, salt, 0);
+      const d = await decrypt(w, k);
+      if (token === session && w === wire) {
+        key = k;
+        vault = d;
+        rev = w.rev;
+        last = Date.now();
+        render();
+      }
+    } catch (err) {
+      fail(
+        fresh ? err.message : "Não foi possível abrir. Confira a senha mestra.",
+      );
+    }
+  };
+}
+onValue(ref(db, ".info/connected"), (s) => {
+  online = s.val() === true;
+  if (vault) render();
+});
+await setPersistence(auth, browserSessionPersistence);
+onAuthStateChanged(auth, (u) => {
+  unsub?.();
+  user = u;
+  wire = undefined;
+  lock();
+  if (u) {
+    remote = ref(db, "vaults/" + u.uid);
+    unsub = onValue(
+      remote,
+      (s) => receive(s.val()),
+      () => {
+        wire = undefined;
+        lock();
+        $("main p:last-of-type").textContent =
+          "Acesso indisponível. Entre de novo.";
+      },
+    );
+  }
+});
+const day = 86400000,
+  done = (i) => i.days > 0 && Date.now() >= i.start + i.days * day,
+  state = (i) => (i.used ? "Usados" : done(i) ? "Prontos" : "Em espera");
+function elapsed(i) {
+  let m = Math.max(0, Math.floor((Date.now() - i.start) / 60000));
+  return (
+    Math.floor(m / 1440) +
+    "d " +
+    Math.floor((m % 1440) / 60) +
+    "h " +
+    (m % 60) +
+    "min"
+  );
+}
+function card(i) {
+  const status = state(i),
+    pct = i.days
+      ? Math.max(
+          0,
+          Math.min(100, ((Date.now() - i.start) / day / i.days) * 100),
+        )
+      : 0;
+  return `<article class="${status === "Prontos" ? "ready" : ""}"><div class="row"><button class="address" data-do="item:${i.id}"><b>${esc(i.email)}</b><span>${esc([i.folder, ...i.tags.map((t) => "#" + t)].filter(Boolean).join(" · ") || status)}</span></button>${btn("copy:" + i.id, "Copiar e-mail", "copy", "round")}</div>
+ <button class="time row" data-do="item:${i.id}">${icon("clock")}${elapsed(i)}<em>${i.used ? "Usado" : done(i) ? "✓ Pronto" : i.days ? "Meta de " + i.days + "d" : "Sem meta"}</em></button>${i.days && !i.used ? `<div class="bar"><div style="width:${pct}%"></div></div>` : ""}</article>`;
+}
+function list() {
+  if (!$("#list")) return;
+  let items = vault.items.filter(
+    (i) =>
+      (view !== "clock" || (i.days && !i.used)) &&
+      (!filter || state(i) === filter) &&
+      (!folder || i.folder === folder) &&
+      [i.email, i.folder, ...i.tags]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase().replace(/^#/, "")),
+  );
+  if (view === "clock")
+    items.sort((a, b) => a.start + a.days * day - b.start - b.days * day);
+  $("#list").innerHTML =
+    items.map(card).join("") ||
+    `<div class="empty">${icon("mail")}<b>${vault.items.length ? "Nenhum resultado" : "Nenhum e-mail"}</b>${!vault.items.length ? btn("add", "Adicionar e-mail", "plus") : ""}</div>`;
+}
+const alerts = () =>
+  localStorage.getItem("arq-alert-" + user.uid) === "1" &&
+  window.Notification?.permission === "granted";
+function render() {
+  if (!vault) return;
+  let a = vault.items,
+    items = ["Em espera", "Prontos", "Usados"],
+    names = ["Início", "Pastas", "Adicionar", "Metas", "Ajustes"],
+    ids = ["home", "folder", "add", "clock", "settings"];
+  const focus = $("#q") === document.activeElement;
+  const header = `<header class="row"><img src="icon.svg" width="38" alt=""><h2>Arquiver</h2>${btn("lock", "Bloquear", "lock", "round")}</header>`;
+  const stats = `<section class="hero"><div class="row"><b>Meus e-mails</b><span>${online ? "● Online" : "Sem conexão"}</span></div><div class="stats">${items.map((s, j) => `<button data-do="filter:${j}"><strong>${a.filter((i) => state(i) === s).length}</strong>${s}</button>`).join("")}</div></section>`;
+  let html =
+    view === "settings"
+      ? `<h1>Ajustes</h1><article><b>${esc(user.displayName || "Conta Google")}</b><p>${esc(user.email)}</p><span>${online ? "Conectado" : "Sem conexão"} · Revisão ${rev}</span></article><article class="options">${btn("alerts", "Avisos de metas · " + (alerts() ? "Ativos" : "Desativados"), "clock")}${install ? btn("install", "Instalar Arquiver", "plus") : ""}${btn("lock", "Bloquear cofre", "lock")}${btn("exit", "Sair da conta", "x")}</article><p>Bloqueio após 5 minutos sem uso.</p><p>ARQ.25.12.26#1</p>`
+      : view === "folder"
+        ? `<div class="row"><h1>Pastas</h1>${btn("new", "Nova pasta", "plus")}</div>${vault.folders.map((s, j) => `<article class="row">${btn("open:" + j, s, "folder", "address")}<span>${a.filter((i) => i.folder === s).length}</span>${btn("rename:" + j, "Editar pasta", "edit", "round")}</article>`).join("") || "<p>Nenhuma pasta</p>"}`
+        : `${view === "home" ? stats : "<h1>Metas</h1>"}<div class="search">${icon("search")}<input id="q" type="search" placeholder="Buscar e-mail, pasta ou tag" value="${esc(query)}"></div>
+ <div class="tabs">${["", ...items.slice(0, view === "home" ? 3 : 2)].map((s, j) => btn("filter:" + (j - 1), s || "Todos", "", s === filter ? "active" : "")).join("")}</div>${folder ? btn("clear", folder, "x") : ""}<section id="list"></section>`;
+  main.innerHTML =
+    header +
+    html +
+    `<nav>${ids.map((v, j) => btn(v, names[j], j === 2 ? "plus" : v, j === 2 ? "round" : view === v ? "selected" : "")).join("")}</nav>`;
+  list();
+  if ($("#q")) {
+    $("#q").oninput = (e) => {
+      query = e.target.value;
+      list();
+    };
+    if (focus) $("#q").focus();
+  }
+  notify();
+}
+function localDate(t) {
+  let d = new Date(t);
+  return new Date(t - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+function item(i) {
+  const x = i || { start: Date.now(), days: 5, folder, tags: [] };
+  form(
+    i ? "Editar e-mail" : "Novo e-mail",
+    `
+ <label>E-mail<input type="email" name="email" autocomplete="off" autocapitalize="none" maxlength="254" required placeholder="nome@exemplo.com" value="${esc(x.email)}"></label>
+ <label>Senha <span>opcional</span><div class="row"><input type="password" id="pass" name="password" autocomplete="new-password" maxlength="512" value="${esc(x.password)}">${btn("show", "Mostrar senha", "eye", "round")}${btn("password", "Copiar senha", "copy", "round")}</div></label>
+ <div class="fields"><label>Início<input type="datetime-local" required name="start" value="${localDate(x.start)}" max="${localDate(Date.now())}"></label><label>Meta (dias)<input type="number" inputmode="numeric" min="0" max="36500" placeholder="Sem meta" name="days" value="${x.days || ""}"></label></div>
+ <label>Pasta<input name="folder" list="folders" placeholder="Escolher ou criar" maxlength="48" value="${esc(x.folder)}"></label><datalist id="folders">${vault.folders.map((s) => '<option value="' + esc(s) + '">').join("")}</datalist>
+ <label>Tags<input name="tags" maxlength="200" placeholder="Separe por vírgula" value="${esc(x.tags.join(", "))}"></label>
+ ${i ? `<div class="row"><label class="used"><input type="checkbox" name="used" ${x.used ? "checked" : ""}>Já usado</label>${btn("delete:" + i.id, "Excluir", "", "danger")}</div>` : ""}`,
+    async (v) => {
+      let data = structuredClone(vault),
+        email = v.email.trim(),
+        start = new Date(v.start).getTime();
+      if (
+        data.items.some(
+          (y) =>
+            y.id !== i?.id && y.email.toLowerCase() === email.toLowerCase(),
+        )
+      )
+        throw Error("Este e-mail já existe.");
+      if (!Number.isFinite(start) || start > Date.now())
+        throw Error("Confira a data de início.");
+      const entry = {
+        email,
+        start,
+        password: v.password,
+        days: Number(v.days),
+        tags: [
+          ...new Set(
+            v.tags
+              .split(",")
+              .map((t) => t.trim().replace(/^#/, ""))
+              .filter(Boolean),
+          ),
+        ],
+        folder: v.folder.trim(),
+        id: i?.id || crypto.randomUUID(),
+        used: !!v.used,
+      };
+      if (entry.folder && !data.folders.includes(entry.folder))
+        data.folders.push(entry.folder);
+      if (i) data.items = data.items.map((y) => (y.id === i.id ? entry : y));
+      else data.items.unshift(entry);
+      await commit(data);
+      if (!i && vault) {
+        view = "home";
+        folder = query = filter = "";
+        render();
+      }
+    },
+  );
+}
+function folderForm(j) {
+  const s = vault.folders[j];
+  form(
+    s ? "Editar pasta" : "Nova pasta",
+    `<label>Nome<input name="name" maxlength="48" required value="${esc(s)}"></label>${s ? btn("remove:" + j, "Excluir pasta", "", "danger") : ""}`,
+    (v) => {
+      const name = v.name.trim(),
+        d = structuredClone(vault);
+      if (
+        !name ||
+        d.folders.some((t) => t !== s && t.toLowerCase() === name.toLowerCase())
+      )
+        throw Error("Escolha outro nome.");
+      if (s) {
+        d.folders[j] = name;
+        for (const y of d.items) if (y.folder === s) y.folder = name;
+      } else d.folders.push(name);
+      return commit(d);
+    },
+  );
+}
+async function copy(text) {
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copiado");
+  } catch {
+    toast("Selecione e copie no formulário.");
+  }
+}
+function notify() {
+  if (!vault || !alerts() || !navigator.serviceWorker) return;
+  let count = 0;
+  for (const i of vault.items)
+    if (done(i) && !i.used) {
+      const id = "arq-goal-" + i.id + "-" + i.start + "-" + i.days;
+      if (!localStorage.getItem(id)) {
+        count++;
+        localStorage.setItem(id, "1");
+      }
+    }
+  if (count)
+    navigator.serviceWorker.ready
+      .then((r) =>
+        r.showNotification("Arquiver", {
+          body:
+            count === 1
+              ? "Um e-mail atingiu a meta."
+              : count + " e-mails atingiram a meta.",
+          icon: "./192.png",
+          tag: "arq-goal",
+        }),
+      )
+      .catch(() => toast("Confira a permissão de notificações."));
+}
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-do]");
+  if (!b || busy) return;
+  const [act, id] = b.dataset.do.split(":"),
+    i = vault?.items.find((x) => x.id === id);
+  if (act === "google") {
+    b.disabled = true;
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (err) {
+      b.disabled = false;
+      toast(
+        err.code === "auth/popup-blocked"
+          ? "Permita pop-ups para entrar."
+          : "Login interrompido. Tente de novo.",
+      );
+    }
+    return;
+  }
+  if (act === "exit") {
+    lock();
+    await signOut(auth);
+    return;
+  }
+  if (!vault) return;
+  if (["home", "folder", "clock", "settings", "open"].includes(act)) {
+    view = act === "open" ? "home" : act;
+    folder = act === "open" ? vault.folders[id] : "";
+    filter = query = "";
+    render();
+    scrollTo(0, 0);
+  } else if (act === "close") close();
+  else if (act === "lock") lock();
+  else if (act === "filter") {
+    filter = ["Em espera", "Prontos", "Usados"][id] || "";
+    render();
+  } else if (act === "clear") {
+    folder = "";
+    render();
+  } else if (act === "copy") copy(i.email);
+  else if (act === "add" || act === "item") item(i);
+  else if (act === "new" || act === "rename") folderForm(id);
+  else if (act === "show") {
+    const field = $("#pass");
+    field.type = field.type === "text" ? "password" : "text";
+    b.setAttribute(
+      "aria-label",
+      field.type === "text" ? "Ocultar senha" : "Mostrar senha",
+    );
+  } else if (act === "password") copy($("#pass").value);
+  else if (act === "delete" || act === "remove") {
+    if (editing !== rev) {
+      close();
+      toast("Registro atualizado. Abra de novo.");
+      return;
+    }
+    const d = structuredClone(vault);
+    if (i) d.items = d.items.filter((x) => x.id !== id);
+    else {
+      const s = d.folders.splice(+id, 1)[0];
+      for (const y of d.items) if (y.folder === s) y.folder = "";
+    }
+    form(
+      i ? "Excluir e-mail?" : "Excluir pasta?",
+      i ? "<p>" + esc(i.email) + "</p>" : "<p>Os e-mails serão mantidos.</p>",
+      () => commit(d),
+      "Confirmar exclusão",
+    );
+  } else if (act === "alerts") {
+    const name = "arq-alert-" + user.uid;
+    if (alerts()) localStorage.removeItem(name);
+    else if (
+      window.Notification &&
+      (await Notification.requestPermission()) === "granted"
+    )
+      localStorage.setItem(name, "1");
+    else toast("Permita notificações no navegador.");
+    render();
+  } else if (act === "install" && install) {
+    await install.prompt();
+    install = null;
+    render();
+  }
+});
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  install = e;
+  if (vault) render();
+});
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker
+    .register("./sw.js")
+    .catch(() => toast("Falha na instalação. Reabra com internet."));
+function tick() {
+  if (!vault) return;
+  if (Date.now() - last >= 300000) {
+    lock();
+    return;
+  }
+  render();
+}
+for (const ev of ["pointerdown", "keydown", "input"])
+  document.addEventListener(
+    ev,
+    () => {
+      if (vault && Date.now() - last >= 300000) lock();
+      last = Date.now();
+    },
+    { capture: true },
+  );
+setInterval(tick, 15000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) tick();
+  else if ($("#pass")) $("#pass").type = "password";
+});
+window.addEventListener("pagehide", () => {
+  if (vault) lock();
+});
