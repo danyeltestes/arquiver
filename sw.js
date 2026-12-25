@@ -1,4 +1,4 @@
-const nameCache = "arquiver-2";
+const nameCache = "arquiver-3";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -6,9 +6,9 @@ self.oninstall = (e) =>
       .then((c) =>
         c.addAll([
           "./",
-          "./app.js",
+          "./app.js?v=3",
           "./icons.js",
-          "./firebase.js",
+          "./firebase.js?v=3",
           "./style.css",
           "./icon.svg",
           "./192.png",

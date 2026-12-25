@@ -4,7 +4,7 @@
 
 No Chrome para Android, toque em ⋮ → Adicionar à tela inicial → Instalar. Entre com Google e crie uma senha mestra exclusiva de pelo menos 12 caracteres. Guarde uma cópia segura. Não há recuperação da senha mestra. Para acessar o mesmo cofre em outro aparelho, use a mesma conta Google e a mesma senha mestra. O app não precisa de acesso ao Gmail.
 
-Use **+** para cadastrar um e-mail. Ajuste a data de início, escolha uma meta em dias ou deixe em branco. Toque no endereço para editar ou marcar como usado. Em Ajustes, ative os avisos neste aparelho. O app verifica metas ao desbloquear e enquanto está aberto. Precisa de internet para sincronizar. A sessão do Google dura até encerrar a sessão do navegador. O cofre se bloqueia após cinco minutos sem uso.
+Use **+** para cadastrar um e-mail. Ajuste a data de início, escolha uma meta em dias ou deixe em branco. Toque no endereço para editar ou marcar como usado. Em Ajustes, ative os avisos neste aparelho. O app verifica metas ao desbloquear e enquanto está aberto. Precisa de internet para sincronizar. O login Google permanece salvo. Se marcar **Salvar neste dispositivo** ao abrir o cofre, ele abrirá automaticamente e ficará sem bloqueio por inatividade. Use apenas em aparelhos de confiança. **Bloquear cofre** remove o acesso rápido e mantém a sessão Google. **Sair da conta** encerra também a sessão Google. Sem acesso rápido, o cofre se bloqueia após cinco minutos sem uso.
 
 ## Implementação
 

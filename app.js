@@ -10,9 +10,9 @@ import {
   ref,
   onValue,
   runTransaction,
-  browserSessionPersistence,
+  indexedDBLocalPersistence,
   setPersistence,
-} from "./firebase.js";
+} from "./firebase.js?v=3";
 const app = initializeApp({
   apiKey: "AIzaSyAOMP-emSNwjoLKKv0etMwkKzeHBRixdM4",
   authDomain: "arquiver-979b2.firebaseapp.com",
@@ -210,10 +210,78 @@ async function receive(w) {
       render();
     }
   } catch {
-    if (key === current) lock();
+    if (key === current) await manualLock();
   }
 }
+let remembered = false;
+function deviceKey(uid, mode, value) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open("arquiver-device", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("keys");
+    open.onerror = open.onblocked = () =>
+      reject(Error("Armazenamento indisponível"));
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const tx = db.transaction(
+          "keys",
+          mode === "get" ? "readonly" : "readwrite",
+        );
+        const store = tx.objectStore("keys");
+        const op =
+          mode === "put"
+            ? store.put(value, uid)
+            : mode === "delete"
+              ? store.delete(uid)
+              : store.get(uid);
+        tx.oncomplete = () => resolve(op.result);
+        tx.onabort = () => reject(tx.error);
+      } catch (err) {
+        reject(err);
+      } finally {
+        db.close();
+      }
+    };
+  });
+}
+const accessFlag = (uid) => "arquiver-unlock:" + uid;
+async function rememberDevice(k, token) {
+  const uid = user.uid;
+  try {
+    await deviceKey(uid, "put", k);
+    if (token !== session || key !== k) return;
+    localStorage.setItem(accessFlag(uid), "1");
+    remembered = true;
+  } catch {
+    if (token === session)
+      toast("Não foi possível salvar o acesso neste dispositivo.");
+  }
+}
+async function forgetDevice(uid) {
+  localStorage.removeItem(accessFlag(uid));
+  try {
+    await deviceKey(uid, "delete");
+  } catch {
+    toast("Não foi possível apagar a chave. Limpe os dados do site.");
+  }
+}
+function manualLock() {
+  const uid = user.uid;
+  lock();
+  return forgetDevice(uid);
+}
+window.addEventListener("storage", (e) => {
+  if (
+    user &&
+    remembered &&
+    (e.key === null || e.key === accessFlag(user.uid)) &&
+    !e.newValue
+  )
+    lock();
+});
+
 function lock() {
+  remembered = false;
   session++;
   key = vault = null;
   rev = 0;
@@ -224,12 +292,13 @@ function lock() {
 }
 function gate() {
   const fresh = wire === null;
-  main.innerHTML = `<section class="gate"><img src="icon.svg" width="95" alt=""><h1>Arquiver</h1>${!user ? `<button class="google" data-do="google"><strong>G</strong> Entrar com Google</button>` : `<p>${esc(user.email)}</p>${wire === undefined ? "<p>Conectando…</p>" : `<form><label>Senha mestra<input type="password" autocomplete="${fresh ? "new" : "current"}-password" minlength="12" required placeholder="${fresh ? "Mínimo de 12 caracteres" : "Senha do cofre"}"></label>${fresh ? '<label>Confirmar senha<input type="password" autocomplete="new-password" required></label><p>Guarde essa senha. Sem ela, não há como recuperar o cofre.</p>' : ""}<button class="primary">${fresh ? "Criar cofre" : "Desbloquear"}</button><small role="alert"></small></form>`}${btn("exit", "Trocar de conta")}`}</section>`;
+  main.innerHTML = `<section class="gate"><img src="icon.svg" width="95" alt=""><h1>Arquiver</h1>${!user ? `<button class="google" data-do="google"><strong>G</strong> Entrar com Google</button>` : `<p>${esc(user.email)}</p>${wire === undefined ? "<p>Conectando…</p>" : `<form><label>Senha mestra<input type="password" autocomplete="${fresh ? "new" : "current"}-password" minlength="12" required placeholder="${fresh ? "Mínimo de 12 caracteres" : "Senha do cofre"}"></label>${fresh ? '<label>Confirmar senha<input type="password" autocomplete="new-password" required></label><p>Guarde essa senha. Sem ela, não há como recuperar o cofre.</p>' : ""}<label class="used"><input type="checkbox" name="remember">Salvar neste dispositivo</label><button class="primary">${fresh ? "Criar cofre" : "Desbloquear"}</button><small role="alert"></small></form>`}${btn("exit", "Trocar de conta")}`}</section>`;
   const f = $("main form");
   if (!f) return;
   f.onsubmit = async (e) => {
     e.preventDefault();
-    const pass = f[0].value,
+    const remember = f.elements.remember.checked,
+      pass = f[0].value,
       token = session,
       w = wire;
     const fail = (s) => {
@@ -243,14 +312,20 @@ function gate() {
       const salt = w?.salt || b64(random(16)),
         k = await derive(pass, salt);
       if (token !== session || w !== wire) return;
-      if (fresh) return await commit({ items: [], folders: [] }, k, salt, 0);
+      if (fresh) {
+        await commit({ items: [], folders: [] }, k, salt, 0);
+        if (remember && session === token && key === k)
+          await rememberDevice(k, token);
+        return;
+      }
       const d = await decrypt(w, k);
       if (token === session && w === wire) {
         key = k;
         vault = d;
         rev = w.rev;
         last = Date.now();
-        render();
+        if (remember) await rememberDevice(k, token);
+        if (session === token) render();
       }
     } catch (err) {
       fail(
@@ -263,17 +338,44 @@ onValue(ref(db, ".info/connected"), (s) => {
   online = s.val() === true;
   if (vault) render();
 });
-await setPersistence(auth, browserSessionPersistence);
-onAuthStateChanged(auth, (u) => {
+try {
+  await setPersistence(auth, indexedDBLocalPersistence);
+} catch {
+  toast("O navegador pode solicitar o login novamente.");
+}
+onAuthStateChanged(auth, async (u) => {
   unsub?.();
   user = u;
   wire = undefined;
   lock();
   if (u) {
+    const token = session;
+    try {
+      if (localStorage.getItem(accessFlag(u.uid)) === "1") {
+        const saved = await deviceKey(u.uid, "get");
+        if (token !== session) return;
+        if (saved && localStorage.getItem(accessFlag(u.uid)) === "1") {
+          key = saved;
+          remembered = true;
+          last = Date.now();
+        }
+      }
+    } catch {
+      toast("Use a senha mestra para abrir o cofre.");
+    }
+    if (token !== session) return;
     remote = ref(db, "vaults/" + u.uid);
     unsub = onValue(
       remote,
-      (s) => receive(s.val()),
+      (s) => {
+        if (user !== u) return;
+        if (s.val() === null && remembered) {
+          key = null;
+          remembered = false;
+          void forgetDevice(u.uid);
+        }
+        return receive(s.val());
+      },
       () => {
         wire = undefined;
         lock();
@@ -340,7 +442,7 @@ function render() {
   const stats = `<section class="hero"><div class="row"><b>Meus e-mails</b><span>${online ? "● Online" : "Sem conexão"}</span></div><div class="stats">${items.map((s, j) => `<button data-do="filter:${j}"><strong>${a.filter((i) => state(i) === s).length}</strong>${s}</button>`).join("")}</div></section>`;
   let html =
     view === "settings"
-      ? `<h1>Ajustes</h1><article><b>${esc(user.displayName || "Conta Google")}</b><p>${esc(user.email)}</p><span>${online ? "Conectado" : "Sem conexão"} · Revisão ${rev}</span></article><article class="options">${btn("alerts", "Avisos de metas · " + (alerts() ? "Ativos" : "Desativados"), "clock")}${btn("testNotice", "Testar notificação", "bell")}${install ? btn("install", "Instalar Arquiver", "plus") : ""}${btn("lock", "Bloquear cofre", "lock")}${btn("exit", "Sair da conta", "x")}</article><p>Bloqueio após 5 minutos sem uso.</p><p>ARQ.25.12.26#2</p>`
+      ? `<h1>Ajustes</h1><article><b>${esc(user.displayName || "Conta Google")}</b><p>${esc(user.email)}</p><span>${online ? "Conectado" : "Sem conexão"} · Revisão ${rev}</span></article><article class="options">${btn("alerts", "Avisos de metas · " + (alerts() ? "Ativos" : "Desativados"), "clock")}${btn("testNotice", "Testar notificação", "bell")}${install ? btn("install", "Instalar Arquiver", "plus") : ""}${btn("lock", "Bloquear cofre", "lock")}${btn("exit", "Sair da conta", "x")}</article><p>${remembered ? "Acesso salvo neste dispositivo. Bloqueie o cofre para remover." : "Bloqueio após 5 minutos sem uso."}</p><p>ARQ.25.12.26#3</p>`
       : view === "folder"
         ? foldersView()
         : `${view === "home" ? stats : "<h1>Metas</h1>"}<div class="search">${icon("search")}<input id="q" type="search" placeholder="Buscar e-mail, pasta ou tag" value="${esc(query)}"></div>
@@ -674,7 +776,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (act === "exit") {
-    lock();
+    await manualLock();
     await signOut(auth);
     return;
   }
@@ -686,7 +788,7 @@ document.addEventListener("click", async (e) => {
     render();
     scrollTo(0, 0);
   } else if (act === "close") close();
-  else if (act === "lock") lock();
+  else if (act === "lock") await manualLock();
   else if (act === "filter") {
     filter = ["Em espera", "Prontos", "Usados"][id] || "";
     render();
@@ -748,7 +850,7 @@ if ("serviceWorker" in navigator)
     .catch(() => toast("Falha na instalação. Reabra com internet."));
 function tick() {
   if (!vault) return;
-  if (Date.now() - last >= 300000) {
+  if (!remembered && Date.now() - last >= 300000) {
     lock();
     return;
   }
@@ -763,7 +865,7 @@ for (const ev of ["pointerdown", "keydown", "input"])
   document.addEventListener(
     ev,
     () => {
-      if (vault && Date.now() - last >= 300000) lock();
+      if (vault && !remembered && Date.now() - last >= 300000) lock();
       last = Date.now();
     },
     { capture: true },
@@ -774,5 +876,5 @@ document.addEventListener("visibilitychange", () => {
   else if ($("#pass")) showPassword(false);
 });
 window.addEventListener("pagehide", () => {
-  if (vault) lock();
+  if (vault && !remembered) lock();
 });
