@@ -454,3 +454,192 @@ output {
     grid-template-columns: 1fr;
   }
 }
+.search input:focus {
+  outline: none;
+}
+.search:focus-within {
+  box-shadow:
+    0 0 0 2px #5876ef,
+    0 0 0 5px #5876ef16;
+  color: var(--blue);
+}
+.switcher {
+  display: flex;
+  background: var(--light);
+  border-radius: 14px;
+  padding: 3px;
+}
+.switcher button {
+  border-radius: 12px;
+  padding: 8px;
+  color: var(--dim);
+}
+.switcher [aria-pressed="true"] {
+  background: white;
+  color: var(--blue);
+  box-shadow: 0 1px 4px #22388a16;
+}
+.folders {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+.folders.grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.folders article {
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding: 12px;
+  gap: 5px;
+  margin: 0;
+  min-width: 0;
+}
+.openFolder {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  text-align: left;
+  gap: 3px 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+  overflow-wrap: anywhere;
+}
+.openFolder i,
+.symbols i,
+.palette i {
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 11%, white);
+  width: 46px;
+  height: 46px;
+  grid-row: span 2;
+}
+.openFolder i svg {
+  width: 25px;
+  height: 25px;
+}
+.openFolder span {
+  font-weight: 600;
+  font-size: 12px;
+}
+.grid .openFolder {
+  grid-template-columns: 1fr;
+  align-self: stretch;
+  align-content: start;
+}
+.grid .openFolder i {
+  margin-bottom: 9px;
+}
+.grid .round {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  background: none;
+  color: var(--dim);
+}
+.grid .round svg {
+  width: 18px;
+}
+.picks {
+  display: flex;
+  gap: 7px;
+  overflow: auto;
+  padding: 3px;
+  margin-top: -10px;
+  scrollbar-width: thin;
+}
+.picks button {
+  flex: none;
+  padding: 8px 12px;
+  border-radius: 20px;
+  font-size: 12px;
+  --tone: var(--blue);
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, white);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.picks svg {
+  width: 17px;
+  height: 17px;
+}
+.picks [aria-pressed="true"] {
+  background: var(--tone);
+  color: white;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+legend {
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 8px;
+}
+.palette,
+.symbols {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.symbols {
+  grid-template-columns: repeat(auto-fit, minmax(40px, 1fr));
+  max-height: 210px;
+  overflow: auto;
+  padding: 3px;
+}
+.palette label,
+.symbols label {
+  position: relative;
+}
+.palette input,
+.symbols input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  min-height: 0;
+  height: 100%;
+  cursor: pointer;
+  padding: 0;
+}
+.palette i,
+.symbols i {
+  height: 40px;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--dim);
+}
+.palette i {
+  background: var(--tone);
+  color: transparent;
+  height: 34px;
+}
+.palette input:checked + i,
+.symbols input:checked + i {
+  background: var(--tone);
+  color: white;
+}
+fieldset input:focus-visible + i {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+@media (max-width: 360px) {
+  [data-do="new"] {
+    font-size: 12px;
+    padding: 3px;
+  }
+  .switcher button {
+    padding: 6px;
+  }
+  .grid article {
+    padding: 8px;
+  }
+}

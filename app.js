@@ -1,3 +1,4 @@
+import { shapes, choices } from "./icons.js";
 import {
   initializeApp,
   getAuth,
@@ -43,9 +44,11 @@ const paths = {
   eye: "M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
 };
 const icon = (k) =>
-    '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
-    paths[k] +
-    '"/></svg>',
+    shapes[k] && ["bell", "eye-off"].includes(k)
+      ? shapes[k]
+      : '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
+        paths[k] +
+        '"/></svg>',
   esc = (s) =>
     String(s ?? "")
       .replaceAll("&", "&amp;")
@@ -95,6 +98,7 @@ function form(title, html, action, submit = "Salvar") {
   editing = rev;
   modal.innerHTML = `<div class="row"><h2>${title}</h2>${btn("close", "Fechar", "x", "round")}</div><form>${html}<button class="primary">${submit}</button><small role="alert"></small></form>`;
   modal.showModal();
+  modal.scrollTop = 0;
   $("dialog form").onsubmit = async (e) => {
     e.preventDefault();
     if (busy) return;
@@ -336,9 +340,9 @@ function render() {
   const stats = `<section class="hero"><div class="row"><b>Meus e-mails</b><span>${online ? "● Online" : "Sem conexão"}</span></div><div class="stats">${items.map((s, j) => `<button data-do="filter:${j}"><strong>${a.filter((i) => state(i) === s).length}</strong>${s}</button>`).join("")}</div></section>`;
   let html =
     view === "settings"
-      ? `<h1>Ajustes</h1><article><b>${esc(user.displayName || "Conta Google")}</b><p>${esc(user.email)}</p><span>${online ? "Conectado" : "Sem conexão"} · Revisão ${rev}</span></article><article class="options">${btn("alerts", "Avisos de metas · " + (alerts() ? "Ativos" : "Desativados"), "clock")}${install ? btn("install", "Instalar Arquiver", "plus") : ""}${btn("lock", "Bloquear cofre", "lock")}${btn("exit", "Sair da conta", "x")}</article><p>Bloqueio após 5 minutos sem uso.</p><p>ARQ.25.12.26#1</p>`
+      ? `<h1>Ajustes</h1><article><b>${esc(user.displayName || "Conta Google")}</b><p>${esc(user.email)}</p><span>${online ? "Conectado" : "Sem conexão"} · Revisão ${rev}</span></article><article class="options">${btn("alerts", "Avisos de metas · " + (alerts() ? "Ativos" : "Desativados"), "clock")}${btn("testNotice", "Testar notificação", "bell")}${install ? btn("install", "Instalar Arquiver", "plus") : ""}${btn("lock", "Bloquear cofre", "lock")}${btn("exit", "Sair da conta", "x")}</article><p>Bloqueio após 5 minutos sem uso.</p><p>ARQ.25.12.26#2</p>`
       : view === "folder"
-        ? `<div class="row"><h1>Pastas</h1>${btn("new", "Nova pasta", "plus")}</div>${vault.folders.map((s, j) => `<article class="row">${btn("open:" + j, s, "folder", "address")}<span>${a.filter((i) => i.folder === s).length}</span>${btn("rename:" + j, "Editar pasta", "edit", "round")}</article>`).join("") || "<p>Nenhuma pasta</p>"}`
+        ? foldersView()
         : `${view === "home" ? stats : "<h1>Metas</h1>"}<div class="search">${icon("search")}<input id="q" type="search" placeholder="Buscar e-mail, pasta ou tag" value="${esc(query)}"></div>
  <div class="tabs">${["", ...items.slice(0, view === "home" ? 3 : 2)].map((s, j) => btn("filter:" + (j - 1), s || "Todos", "", s === filter ? "active" : "")).join("")}</div>${folder ? btn("clear", folder, "x") : ""}<section id="list"></section>`;
   main.innerHTML =
@@ -355,6 +359,175 @@ function render() {
   }
   notify();
 }
+const colors = [
+  "#385ADB",
+  "#8144CE",
+  "#BC3788",
+  "#D12E50",
+  "#BD510C",
+  "#997009",
+  "#348034",
+  "#008571",
+  "#087EAC",
+  "#46536D",
+];
+const colorNames = [
+  "Azul",
+  "Violeta",
+  "Rosa",
+  "Vermelho",
+  "Laranja",
+  "Ouro",
+  "Verde",
+  "Turquesa",
+  "Oceano",
+  "Grafite",
+];
+function appearance(name) {
+  const style = vault.styles?.find((s) => s.name === name);
+  return {
+    symbol: Object.hasOwn(choices, style?.symbol) ? style.symbol : "folder",
+    color: colors.includes(style?.color) ? style.color : colors[0],
+  };
+}
+function foldersView() {
+  const grid = localStorage.getItem("arq-grid") === "1";
+  const cards = vault.folders
+    .map((s, j) => {
+      const { color, symbol } = appearance(s),
+        count = vault.items.filter((i) => i.folder === s).length;
+      return `<article style="--tone:${color}"><button class="openFolder" data-do="open:${j}"><i>${shapes[symbol]}</i><b>${esc(s)}</b><span>${count} ${count === 1 ? "item" : "itens"}</span></button>${btn("rename:" + j, "Editar pasta", "edit", "round")}</article>`;
+    })
+    .join("");
+  return `<div class="row"><h1>Pastas</h1><div class="switcher">${["list", "layout-grid"].map((ic, n) => `<button data-do="layout:${n}" aria-label="${n ? "Grade" : "Lista"}" aria-pressed="${Number(grid) === n}">${shapes[ic]}</button>`).join("")}</div>${btn("new", "Nova pasta", "plus")}</div><section class="folders ${grid ? "grid" : ""}">${cards || "<p>Nenhuma pasta</p>"}</section>`;
+}
+function styleOptions(name) {
+  const { color, symbol } = appearance(name);
+  return `<fieldset><legend>Cor</legend><div class="palette">${colors.map((c, n) => `<label style="--tone:${c}"><input type="radio" aria-label="${colorNames[n]}" name="color" value="${c}" ${c === color ? "checked" : ""}><i>${icon("check")}</i></label>`).join("")}</div></fieldset>
+ <fieldset><legend>Ícone</legend><div class="symbols" style="--tone:${color}">${Object.entries(
+   choices,
+ )
+   .map(
+     ([id, title]) =>
+       `<label title="${title}"><input type="radio" aria-label="${title}" name="symbol" value="${id}" ${id === symbol ? "checked" : ""}><i>${shapes[id]}</i></label>`,
+   )
+   .join("")}</div></fieldset>`;
+}
+function setupChoices() {
+  const folderInput = $("[name=folder]"),
+    tags = $("[name=tags]");
+  const tagsArray = () =>
+    tags.value
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean);
+  const values = [...new Set(vault.items.flatMap((i) => i.tags))];
+  for (const [input, opts] of [
+    [folderInput, vault.folders],
+    [tags, values],
+  ]) {
+    const single = input === folderInput,
+      row = document.createElement("div");
+    row.className = "picks";
+    if (!opts.length) continue;
+    input.closest("label").after(row);
+    function update() {
+      const active = single ? [input.value.trim()] : tagsArray();
+      for (const b of row.children)
+        b.setAttribute("aria-pressed", active.includes(b.value));
+    }
+    for (const value of opts) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.value = value;
+      if (single) {
+        const a = appearance(value);
+        b.innerHTML = shapes[a.symbol];
+        b.style.setProperty("--tone", a.color);
+      }
+      b.append((single ? "" : "#") + value);
+      b.onclick = () => {
+        if (single) input.value = input.value === value ? "" : value;
+        else {
+          const list = tagsArray(),
+            next = (
+              list.includes(value)
+                ? list.filter((t) => t !== value)
+                : [...list, value]
+            ).join(", ");
+          if (next.length > 200)
+            return toast("Limite de 200 caracteres em tags.");
+          input.value = next;
+        }
+        update();
+      };
+      row.append(b);
+    }
+    input.oninput = update;
+    update();
+  }
+}
+function showPassword(show) {
+  const b = $("[data-do=show]");
+  $("#pass").type = show ? "text" : "password";
+  b.innerHTML = show ? icon("eye") : shapes["eye-off"];
+  b.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+  b.setAttribute("aria-pressed", String(show));
+}
+function splitCredential(raw) {
+  const pair = raw
+    .replace(/[\r\n]+$/, "")
+    .match(/^([^\s:|;]+)\s*?[:|;\t](.+)$/u);
+  if (!pair && /[\s:|;]/.test(raw.trim()))
+    throw Error("Use login:senha ou preencha os dois campos separados.");
+  const login = pair ? pair[1] : raw.trim();
+  if (!login || login.length > 254 || pair?.[2].length > 512)
+    throw Error("Confira o login e o tamanho da senha.");
+  return [login, pair?.[2]];
+}
+function credentialPaste(e) {
+  const raw = e.clipboardData.getData("text/plain");
+  if (!/[\s:|;]/.test(raw)) return;
+  e.preventDefault();
+  try {
+    const [login, password] = splitCredential(raw);
+    if (password && $("#pass").value && $("#pass").value !== password)
+      return toast("Limpe a senha atual para substituir a credencial.");
+    e.target.value = login;
+    if (password) {
+      showPassword(false);
+      $("#pass").value = password;
+    }
+  } catch (err) {
+    toast(err.message);
+  }
+}
+async function testNotification() {
+  if (!window.Notification || !navigator.serviceWorker)
+    return toast("Notificações indisponíveis neste navegador.");
+  try {
+    const permission =
+      Notification.permission === "default"
+        ? await Notification.requestPermission()
+        : Notification.permission;
+    if (permission !== "granted")
+      return toast(
+        "Permita notificações do Arquiver nas configurações do navegador.",
+      );
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg?.active)
+      return toast("Reabra o app com internet e tente de novo.");
+    await reg.showNotification("Arquiver", {
+      body: "Teste • Um e-mail atingiu a meta.",
+      icon: "./192.png",
+      tag: "arq-test",
+    });
+    toast("Notificação de teste enviada.");
+  } catch {
+    toast("Confira as permissões de notificação do navegador.");
+  }
+}
+
 function localDate(t) {
   let d = new Date(t);
   return new Date(t - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -362,31 +535,33 @@ function localDate(t) {
 function item(i) {
   const x = i || { start: Date.now(), days: 5, folder, tags: [] };
   form(
-    i ? "Editar e-mail" : "Novo e-mail",
+    i ? "Editar registro" : "Novo registro",
     `
- <label>E-mail<input type="email" name="email" autocomplete="off" autocapitalize="none" maxlength="254" required placeholder="nome@exemplo.com" value="${esc(x.email)}"></label>
- <label>Senha <span>opcional</span><div class="row"><input type="password" id="pass" name="password" autocomplete="new-password" maxlength="512" value="${esc(x.password)}">${btn("show", "Mostrar senha", "eye", "round")}${btn("password", "Copiar senha", "copy", "round")}</div></label>
+ <label>E-mail / credencial<input type="text" spellcheck="false" name="email" autocomplete="off" autocapitalize="none" maxlength="767" required placeholder="E-mail ou login:senha" value="${esc(x.email)}"></label>
+ <label>Senha <span>opcional</span><div class="row"><input type="password" id="pass" name="password" autocomplete="new-password" maxlength="512" value="${esc(x.password)}">${btn("show", "Mostrar senha", "eye-off", "round")}${btn("password", "Copiar senha", "copy", "round")}</div></label>
  <div class="fields"><label>Início<input type="datetime-local" required name="start" value="${localDate(x.start)}" max="${localDate(Date.now())}"></label><label>Meta (dias)<input type="number" inputmode="numeric" min="0" max="36500" placeholder="Sem meta" name="days" value="${x.days || ""}"></label></div>
- <label>Pasta<input name="folder" list="folders" placeholder="Escolher ou criar" maxlength="48" value="${esc(x.folder)}"></label><datalist id="folders">${vault.folders.map((s) => '<option value="' + esc(s) + '">').join("")}</datalist>
+ <label>Pasta<input name="folder" placeholder="Escolher ou criar" maxlength="48" value="${esc(x.folder)}"></label>
  <label>Tags<input name="tags" maxlength="200" placeholder="Separe por vírgula" value="${esc(x.tags.join(", "))}"></label>
  ${i ? `<div class="row"><label class="used"><input type="checkbox" name="used" ${x.used ? "checked" : ""}>Já usado</label>${btn("delete:" + i.id, "Excluir", "", "danger")}</div>` : ""}`,
     async (v) => {
       let data = structuredClone(vault),
-        email = v.email.trim(),
+        [email, secret] = splitCredential(v.email),
         start = new Date(v.start).getTime();
+      if (secret && v.password && secret !== v.password)
+        throw Error("As senhas estão diferentes.");
       if (
         data.items.some(
           (y) =>
             y.id !== i?.id && y.email.toLowerCase() === email.toLowerCase(),
         )
       )
-        throw Error("Este e-mail já existe.");
+        throw Error("Este login já existe.");
       if (!Number.isFinite(start) || start > Date.now())
         throw Error("Confira a data de início.");
       const entry = {
         email,
         start,
-        password: v.password,
+        password: secret ?? v.password,
         days: Number(v.days),
         tags: [
           ...new Set(
@@ -412,12 +587,15 @@ function item(i) {
       }
     },
   );
+  setupChoices();
+  showPassword(false);
+  $("[name=email]").onpaste = credentialPaste;
 }
 function folderForm(j) {
   const s = vault.folders[j];
   form(
     s ? "Editar pasta" : "Nova pasta",
-    `<label>Nome<input name="name" maxlength="48" required value="${esc(s)}"></label>${s ? btn("remove:" + j, "Excluir pasta", "", "danger") : ""}`,
+    `<label>Nome<input name="name" maxlength="48" required value="${esc(s)}"></label>${styleOptions(s)}${s ? btn("remove:" + j, "Excluir pasta", "", "danger") : ""}`,
     (v) => {
       const name = v.name.trim(),
         d = structuredClone(vault);
@@ -430,9 +608,17 @@ function folderForm(j) {
         d.folders[j] = name;
         for (const y of d.items) if (y.folder === s) y.folder = name;
       } else d.folders.push(name);
+      d.styles = (d.styles || []).filter(
+        (a) => a.name !== s && a.name !== name,
+      );
+      d.styles.push({ name, color: v.color, symbol: v.symbol });
       return commit(d);
     },
   );
+  modal.onchange = (e) => {
+    if (e.target.name === "color")
+      $(".symbols").style.setProperty("--tone", e.target.value);
+  };
 }
 async function copy(text) {
   if (!text) return;
@@ -510,14 +696,12 @@ document.addEventListener("click", async (e) => {
   } else if (act === "copy") copy(i.email);
   else if (act === "add" || act === "item") item(i);
   else if (act === "new" || act === "rename") folderForm(id);
-  else if (act === "show") {
-    const field = $("#pass");
-    field.type = field.type === "text" ? "password" : "text";
-    b.setAttribute(
-      "aria-label",
-      field.type === "text" ? "Ocultar senha" : "Mostrar senha",
-    );
-  } else if (act === "password") copy($("#pass").value);
+  else if (act === "testNotice") await testNotification();
+  else if (act === "layout") {
+    localStorage.setItem("arq-grid", id);
+    render();
+  } else if (act === "show") showPassword($("#pass").type === "password");
+  else if (act === "password") copy($("#pass").value);
   else if (act === "delete" || act === "remove") {
     if (editing !== rev) {
       close();
@@ -528,6 +712,7 @@ document.addEventListener("click", async (e) => {
     if (i) d.items = d.items.filter((x) => x.id !== id);
     else {
       const s = d.folders.splice(+id, 1)[0];
+      d.styles = d.styles?.filter((a) => a.name !== s);
       for (const y of d.items) if (y.folder === s) y.folder = "";
     }
     form(
@@ -567,6 +752,11 @@ function tick() {
     lock();
     return;
   }
+  if ($("#q") && document.activeElement === $("#q")) {
+    list();
+    notify();
+    return;
+  }
   render();
 }
 for (const ev of ["pointerdown", "keydown", "input"])
@@ -581,7 +771,7 @@ for (const ev of ["pointerdown", "keydown", "input"])
 setInterval(tick, 15000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) tick();
-  else if ($("#pass")) $("#pass").type = "password";
+  else if ($("#pass")) showPassword(false);
 });
 window.addEventListener("pagehide", () => {
   if (vault) lock();
